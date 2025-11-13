@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>AI LLM C IDE</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      --bg:#0e0f14; --panel:#171a23; --text:#e9eef5; --muted:#95a0ad; --accent:#4cc9f0;
+      --ok:#36c275; --warn:#f6c34a; --err:#ff6b6b; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+    *{box-sizing:border-box}
+    body{margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, Segoe UI, Roboto, Arial, sans-serif}
+    header{display:flex; justify-content:space-between; align-items:center; padding:10px 12px; border-bottom:1px solid #23283b; background:#121420}
+    header .title{display:flex; gap:10px; align-items:center; font-weight:600}
+    header .title .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 10px var(--warn)}
+    header .actions{display:flex; gap:8px}
+    button,select{background:#1a1f2e;color:var(--text);border:1px solid #2b3148;padding:6px 10px;border-radius:6px;cursor:pointer}
+    button:hover{border-color:#3d476a}
+    button.primary{background:#1a2438;border-color:#3e517a;color:#eaf6ff}
+    button.danger{background:#25181b;border-color:#5b2b33;color:#ffdede}
+    input[type="text"],input[type="url"]{width:100%;padding:6px 8px;border-radius:6px;border:1px solid #2b3148;background:#121522;color:var(--text)}
+    main{display:grid; grid-template-columns:260px 1fr 380px; grid-template-rows:auto 1fr 220px; height:calc(100vh - 48px)}
+    .left{grid-row:1/4; background:var(--panel); border-right:1px solid #23283b; display:flex; flex-direction:column}
+    .section{border-bottom:1px solid #23283b; padding:10px}
+    .section h3{margin:0 0 8px; font-size:13px; color:var(--muted); text-transform:uppercase; letter-spacing:.08em}
+    .list{display:grid; gap:6px}
+    .item{display:flex; align-items:center; justify-content:space-between; padding:6px 8px; border-radius:6px; background:#0f1322; border:1px solid #1e2336}
+    .name{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+    .badge{font-size:11px; padding:2px 6px; border-radius:999px; border:1px solid #2b3148; background:#13182a}
+    .badge.ok{border-color:#2a5b42; color:#a6ffcd}
+    .badge.err{border-color:#5b2b33; color:#ffb3b3}
+    .center{grid-column:2; grid-row:1/3; display:grid; grid-template-rows:auto 1fr}
+    .toolbar{background:var(--panel); border-bottom:1px solid #23283b; padding:8px; display:flex; gap:8px; align-items:center}
+    .editor{background:#0b0e17; display:grid; grid-template-columns:1fr}
+    textarea#code{width:100%; height:100%; background:#0b0e17; color:#e6e6e6; border:none; resize:none; padding:12px; font-family:var(--mono); font-size:13px; line-height:1.5}
+    .right{grid-column:3; grid-row:1/3; background:var(--panel); border-left:1px solid #23283b; display:grid; grid-template-rows:auto 1fr auto}
+    .chat{padding:10px; overflow-y:auto}
+    .msg{margin:8px 0; padding:8px; border:1px solid #2b3148; border-radius:6px; background:#10162a}
+    .msg.user{border-color:#3e517a; background:#111a30}
+    .msg.assistant{border-color:#2a5b42; background:#0f1726}
+    .prompt{padding:8px; border-top:1px solid #23283b; display:grid; grid-template-columns:1fr auto; gap:8px}
+    .prompt textarea{height:72px; resize:none}
+    .bottom{grid-column:2/4; grid-row:3; background:#0d111f; border-top:1px solid #23283b; display:grid; grid-template-rows:auto 1fr}
+    .bottom .toolbar{border-bottom:1px solid #23283b}
+    .terminal{font-family:var(--mono); padding:10px; overflow:auto; white-space:pre-wrap; color:#c9d1d9}
+    .line{border-left:3px solid #1e2336; padding-left:8px; margin:4px 0}
+    .line.ok{border-left-color:var(--ok)}
+    .line.err{border-left-color:var(--err)}
+    .grid2{display:grid; grid-template-columns:1fr 1fr; gap:8px}
+    .muted{color:var(--muted); font-size:12px}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">
+      <div class="dot" id="app-dot"></div>
+      <div>AI LLM C IDE</div>
+      <span class="muted" id="app-status">Disconnected</span>
+    </div>
+    <div class="actions">
+      <button id="btnNew">New</button>
+      <button id="btnSave" class="primary">Save</button>
+      <button id="btnBuildRun">Build & Run</button>
+      <button id="btnClear" class="danger">Clear</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Left: Project + Targets -->
+    <aside class="left">
+      <div class="section">
+        <h3>Project files</h3>
+        <div class="grid2">
+          <input id="fileName" type="text" placeholder="main.c, util.c, app.h..." />
+          <button id="btnAddFile">Add</button>
+        </div>
+        <div class="list" id="files"></div>
+      </div>
+
+      <div class="section">
+        <h3>Build target</h3>
+        <div class="list">
+          <div class="item"><span class="name">Output name</span><span class="status"><input id="outName" type="text" placeholder="a.out or app.exe" value="a.out" /></span></div>
+          <div class="item"><span class="name">Compiler</span><span class="status">
+            <select id="cc">
+              <option value="gcc">gcc</option>
+              <option value="clang">clang</option>
+              <option value="cl">cl (MSVC)</option>
+            </select>
+          </span></div>
+          <div class="item"><span class="name">Flags</span><span class="status"><input id="cflags" type="text" placeholder="-O2 -Wall -std=c11" value="-O2 -Wall -std=c11" /></span></div>
+          <div class="item"><span class="name">Libraries</span><span class="status"><input id="libs" type="text" placeholder="-lm -lpthread" /></span></div>
+          <div class="item"><span class="name">Run args</span><span class="status"><input id="runArgs" type="text" placeholder="--help or input.txt" /></span></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <h3>Host & AI</h3>
+        <div class="grid2">
+          <input id="hostUrl" type="url" placeholder="http://127.0.0.1:8080 or ws://192.168.1.10:9001" />
+          <button id="btnSetHost">Set host</button>
+        </div>
+        <div class="list" id="hostInfo"></div>
+
+        <div class="list" style="margin-top:8px">
+          <div class="item"><span class="name">AI endpoint</span><span class="status"><input id="aiUrl" type="url" placeholder="http://LAN-AI:8088/v1/chat/completions" /></span></div>
+          <div class="item"><span class="name">API key</span><span class="status"><input id="aiKey" type="text" placeholder="Optional" /></span></div>
+          <div class="item"><span class="name">Model</span><span class="status"><input id="aiModel" type="text" placeholder="gpt-4.1, llama3, custom" /></span></div>
+          <div class="item"><span class="name">Temperature</span><span class="status"><input id="aiTemp" type="text" value="0.2" /></span></div>
+          <div class="item"><span class="name">Send context</span><span class="status">
+            <select id="ctxMode">
+              <option value="none">None</option>
+              <option value="active">Active file</option>
+              <option value="all">All files</option>
+            </select>
+          </span></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center: Editor -->
+    <section class="center">
+      <div class="toolbar">
+        <span class="muted">Active file:</span>
+        <select id="activeFile"></select>
+        <button id="btnFormat">Format</button>
+        <button id="btnDownload">Download</button>
+        <button id="btnNewHeader">New header</button>
+        <button id="btnNewSource">New source</button>
+      </div>
+      <div class="editor">
+        <textarea id="code" spellcheck="false" placeholder="/* Write C code here */&#10;#include <stdio.h>&#10;int main(void){&#10;    puts(\"Hello, C IDE!\");&#10;    return 0;&#10;}"></textarea>
+      </div>
+    </section>
+
+    <!-- Right: AI -->
+    <aside class="right">
+      <div class="section"><h3>AI assistant</h3></div>
+      <div class="chat" id="chat"></div>
+      <div class="prompt">
+        <textarea id="prompt" placeholder="Ask for refactor, tests, or bug fix..."></textarea>
+        <button id="btnAsk" class="primary">Ask</button>
+      </div>
+
+      <div class="section">
+        <h3>Build plan</h3>
+        <div class="list" id="buildPlan"></div>
+      </div>
+    </aside>
+
+    <!-- Bottom: Terminal -->
+    <section class="bottom">
+      <div class="toolbar">
+        <button id="btnCompile" class="primary">Compile</button>
+        <button id="btnRun">Run</button>
+        <button id="btnClean" class="danger">Clean</button>
+      </div>
+      <div id="terminal" class="terminal"></div>
+    </section>
+  </main>
+
+  <script>
+    // Storage keys
+    const S = {
+      files: "cIDE.files",
+      active: "cIDE.active",
+      settings: "cIDE.settings",
+      chat: "cIDE.chat",
+      host: "cIDE.host"
+    };
+
+    // State
+    const state = {
+      files: {}, // {name:{content, ts}}
+      settings: {
+        hostUrl: "",
+        cc: "gcc",
+        outName: "a.out",
+        cflags: "-O2 -Wall -std=c11",
+        libs: "",
+        runArgs: "",
+        aiUrl: "", aiKey: "", aiModel: "", aiTemp: "0.2", ctxMode: "none"
+      },
+      chat: []
+    };
+
+    // Elements
+    const el = {
+      files: document.getElementById("files"),
+      activeFile: document.getElementById("activeFile"),
+      code: document.getElementById("code"),
+      terminal: document.getElementById("terminal"),
+      // header
+      appDot: document.getElementById("app-dot"),
+      appStatus: document.getElementById("app-status"),
+      // left settings
+      fileName: document.getElementById("fileName"),
+      btnAddFile: document.getElementById("btnAddFile"),
+      outName: document.getElementById("outName"),
+      cc: document.getElementById("cc"),
+      cflags: document.getElementById("cflags"),
+      libs: document.getElementById("libs"),
+      runArgs: document.getElementById("runArgs"),
+      hostUrl: document.getElementById("hostUrl"),
+      btnSetHost: document.getElementById("btnSetHost"),
+      hostInfo: document.getElementById("hostInfo"),
+      aiUrl: document.getElementById("aiUrl"),
+      aiKey: document.getElementById("aiKey"),
+      aiModel: document.getElementById("aiModel"),
+      aiTemp: document.getElementById("aiTemp"),
+      ctxMode: document.getElementById("ctxMode"),
+      // toolbar
+      btnNew: document.getElementById("btnNew"),
+      btnSave: document.getElementById("btnSave"),
+      btnBuildRun: document.getElementById("btnBuildRun"),
+      btnClear: document.getElementById("btnClear"),
+      btnFormat: document.getElementById("btnFormat"),
+      btnDownload: document.getElementById("btnDownload"),
+      btnNewHeader: document.getElementById("btnNewHeader"),
+      btnNewSource: document.getElementById("btnNewSource"),
+      // actions bottom
+      btnCompile: document.getElementById("btnCompile"),
+      btnRun: document.getElementById("btnRun"),
+      btnClean: document.getElementById("btnClean"),
+      // ai
+      chat: document.getElementById("chat"),
+      prompt: document.getElementById("prompt"),
+      btnAsk: document.getElementById("btnAsk"),
+      buildPlan: document.getElementById("buildPlan")
+    };
+
+    // Utils
+    const log = (text, kind="") => {
+      const div = document.createElement("div");
+      div.className = "line " + (kind || "");
+      div.textContent = "[" + new Date().toLocaleTimeString() + "] " + text;
+      el.terminal.appendChild(div);
+      el.terminal.scrollTop = el.terminal.scrollHeight;
+    };
+    const saveAll = () => {
+      localStorage.setItem(S.files, JSON.stringify(state.files));
+      localStorage.setItem(S.settings, JSON.stringify(state.settings));
+      localStorage.setItem(S.chat, JSON.stringify(state.chat));
+    };
+    const loadAll = () => {
+      try {
+        Object.assign(state.files, JSON.parse(localStorage.getItem(S.files) || "{}"));
+        Object.assign(state.settings, JSON.parse(localStorage.getItem(S.settings) || "{}"));
+        state.chat = JSON.parse(localStorage.getItem(S.chat) || "[]");
+      } catch (e) {}
+    };
+    const setConnStatus = (status) => {
+      el.appStatus.textContent = status;
+      const col = status==="Connected" ? "var(--ok)" : (status==="Connecting" ? "var(--warn)" : "var(--warn)");
+      el.appDot.style.background = col; el.appDot.style.boxShadow = "0 0 10px " + col;
+    };
+
+    function refreshFiles() {
+      el.files.innerHTML = "";
+      el.activeFile.innerHTML = "";
+      const names = Object.keys(state.files);
+      names.forEach(name => {
+        const it = document.createElement("div");
+        it.className = "item";
+        it.innerHTML = `<span class="name">${name}</span>
+          <span><button class="rename" data-f="${name}">Rename</button>
+          <button class="del" data-f="${name}">Del</button></span>`;
+        el.files.appendChild(it);
+        const opt = document.createElement("option");
+        opt.value = name; opt.textContent = name; el.activeFile.appendChild(opt);
+      });
+      const active = localStorage.getItem(S.active);
+      if (active && state.files[active]) {
+        el.activeFile.value = active;
+        el.code.value = state.files[active].content || "";
+      } else if (names.length) {
+        el.activeFile.value = names[0];
+        el.code.value = state.files[names[0]].content || "";
+      } else {
+        el.code.value = "";
+      }
+      renderBuildPlan();
+    }
+
+    function renderBuildPlan() {
+      const files = Object.keys(state.files).filter(n => n.endsWith(".c"));
+      const headers = Object.keys(state.files).filter(n => n.endsWith(".h"));
+      const out = el.outName.value.trim() || "a.out";
+      const cc = el.cc.value;
+      const flags = el.cflags.value.trim();
+      const libs = el.libs.value.trim();
+      el.buildPlan.innerHTML = "";
+      const line = document.createElement("div");
+      line.className = "item";
+      const cmd = `${cc} ${flags} ${files.join(" ")} ${libs} -o ${out}`;
+      line.innerHTML = `<span class="name">Compile command</span><span class="status"><span class="badge">${cc}</span></span>`;
+      el.buildPlan.appendChild(line);
+      const cmdLine = document.createElement("div");
+      cmdLine.className = "item";
+      cmdLine.innerHTML = `<span class="name" style="overflow:auto;max-width:66%">${cmd}</span><span><button id="copyCmd">Copy</button></span>`;
+      el.buildPlan.appendChild(cmdLine);
+      const dep = document.createElement("div");
+      dep.className = "item";
+      dep.innerHTML = `<span class="name">Sources: ${files.length} | Headers: ${headers.length}</span><span class="status"><span class="badge ok">ok</span></span>`;
+      el.buildPlan.appendChild(dep);
+      document.getElementById("copyCmd")?.addEventListener("click", () => navigator.clipboard.writeText(cmd));
+    }
+
+    function renderChat() {
+      el.chat.innerHTML = "";
+      state.chat.forEach(m => {
+        const div = document.createElement("div");
+        div.className = "msg " + (m.role === "assistant" ? "assistant" : "user");
+        div.textContent = m.text;
+        el.chat.appendChild(div);
+      });
+      el.chat.scrollTop = el.chat.scrollHeight;
+    }
+
+    // Init
+    loadAll();
+    el.outName.value = state.settings.outName || "a.out";
+    el.cc.value = state.settings.cc || "gcc";
+    el.cflags.value = state.settings.cflags || "-O2 -Wall -std=c11";
+    el.libs.value = state.settings.libs || "";
+    el.runArgs.value = state.settings.runArgs || "";
+    el.hostUrl.value = state.settings.hostUrl || "";
+    el.aiUrl.value = state.settings.aiUrl || "";
+    el.aiKey.value = state.settings.aiKey || "";
+    el.aiModel.value = state.settings.aiModel || "";
+    el.aiTemp.value = state.settings.aiTemp || "0.2";
+    el.ctxMode.value = state.settings.ctxMode || "none";
+    refreshFiles(); renderChat();
+    setConnStatus(state.settings.hostUrl ? "Connected" : "Disconnected");
+    updateHostInfo();
+
+    // Events: files
+    el.btnAddFile.onclick = () => {
+      const name = (el.fileName.value || "").trim();
+      if (!name) return alert("Enter a file name.");
+      if (state.files[name]) return alert("File exists.");
+      state.files[name] = { content: "", ts: Date.now() };
+      localStorage.setItem(S.active, name);
+      saveAll(); refreshFiles();
+      log("Added file " + name, "ok");
+    };
+    el.files.onclick = (ev) => {
+      const t = ev.target;
+      if (t.classList.contains("del")) {
+        const f = t.getAttribute("data-f");
+        delete state.files[f]; saveAll(); refreshFiles(); log("Deleted " + f, "warn");
+      } else if (t.classList.contains("rename")) {
+        const f = t.getAttribute("data-f");
+        const nn = prompt("Rename file:", f);
+        if (!nn || nn === f) return;
+        if (state.files[nn]) return alert("Target exists.");
+        state.files[nn] = state.files[f]; delete state.files[f];
+        localStorage.setItem(S.active, nn); saveAll(); refreshFiles(); log(`Renamed ${f} -> ${nn}`, "ok");
+      }
+    };
+    el.activeFile.onchange = () => {
+      const name = el.activeFile.value;
+      localStorage.setItem(S.active, name);
+      el.code.value = state.files[name].content || "";
+    };
+    el.code.oninput = () => {
+      const name = el.activeFile.value; if (!name) return;
+      state.files[name].content = el.code.value; state.files[name].ts = Date.now(); saveAll();
+    };
+    document.getElementById("btnNewHeader").onclick = () => {
+      const name = prompt("Header name (e.g., app.h):", "app.h"); if (!name) return;
+      state.files[name] = { content: "#pragma once\n", ts: Date.now() }; localStorage.setItem(S.active, name);
+      saveAll(); refreshFiles();
+    };
+    document.getElementById("btnNewSource").onclick = () => {
+      const name = prompt("Source name (e.g., util.c):", "util.c"); if (!name) return;
+      state.files[name] = { content: "/* util.c */\n#include <stdio.h>\n", ts: Date.now() }; localStorage.setItem(S.active, name);
+      saveAll(); refreshFiles();
+    };
+
+    // Toolbar
+    document.getElementById("btnFormat").onclick = () => {
+      const name = el.activeFile.value; if (!name) return;
+      const src = (state.files[name].content || "")
+        .split(/\r?\n/).map(l => l.replace(/\s+$/,"")).join("\n")
+        .replace(/\t/g, "    ");
+      state.files[name].content = src; el.code.value = src; saveAll();
+      log("Formatted " + name, "ok");
+    };
+    document.getElementById("btnDownload").onclick = () => {
+      const name = el.activeFile.value; if (!name) return alert("No active file.");
+      const blob = new Blob([state.files[name].content || ""], {type: "text/plain"});
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href), 500);
+    };
+    document.getElementById("btnNew").onclick = () => {
+      if (!confirm("Clear workspace (files, chat, settings)?")) return;
+      localStorage.removeItem(S.files); localStorage.removeItem(S.chat);
+      state.files = {}; state.chat = []; refreshFiles(); renderChat(); log("Workspace cleared", "warn");
+    };
+    document.getElementById("btnSave").onclick = () => { saveAll(); log("Workspace saved", "ok"); };
+    document.getElementById("btnClear").onclick = () => { el.terminal.innerHTML = ""; };
+
+    // Host & settings
+    function updateHostInfo() {
+      el.hostInfo.innerHTML = "";
+      if (!state.settings.hostUrl) { setConnStatus("Disconnected"); return; }
+      const it = document.createElement("div");
+      it.className = "item";
+      it.innerHTML = `<span class="name">${state.settings.hostUrl}</span><span class="status"><span class="badge ok">configured</span></span>`;
+      el.hostInfo.appendChild(it);
+      setConnStatus("Connected");
+    }
+    el.btnSetHost.onclick = () => {
+      state.settings.hostUrl = (el.hostUrl.value || "").trim();
+      saveAll(); updateHostInfo(); log("Host set: " + state.settings.hostUrl, "ok");
+    };
+    el.outName.oninput = () => { state.settings.outName = el.outName.value; saveAll(); renderBuildPlan(); };
+    el.cc.onchange = () => { state.settings.cc = el.cc.value; saveAll(); renderBuildPlan(); };
+    el.cflags.oninput = () => { state.settings.cflags = el.cflags.value; saveAll(); renderBuildPlan(); };
+    el.libs.oninput = () => { state.settings.libs = el.libs.value; saveAll(); renderBuildPlan(); };
+    el.runArgs.oninput = () => { state.settings.runArgs = el.runArgs.value; saveAll(); };
+
+    // Build & run (HTTP agent)
+    async function httpExec(endpoint, payload) {
+      const url = (state.settings.hostUrl || "").replace(/\/$/,"");
+      if (!url) throw new Error("Set a host URL");
+      const r = await fetch(url + endpoint, {
+        method: "POST",
+        headers: { "Content-Type":"application/json" },
+        body: JSON.stringify(payload)
+      });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }
+
+    function collectSources() {
+      const files = Object.entries(state.files).map(([name, v]) => ({ name, content: v.content || "" }));
+      return { files, cc: state.settings.cc, outName: state.settings.outName, cflags: state.settings.cflags, libs: state.settings.libs, runArgs: state.settings.runArgs };
+    }
+
+    el.btnCompile.onclick = async () => {
+      try {
+        const payload = { type:"compile", ...collectSources() };
+        log("Compiling...", ""); const res = await httpExec("/c/compile", payload);
+        if (res.stdout) log(res.stdout, "ok");
+        if (res.stderr) log(res.stderr, "err");
+        log("Exit code: " + (res.code ?? "unknown"), res.code===0?"ok":"err");
+      } catch (e) { log("Compile error: " + e.message, "err"); }
+    };
+
+    el.btnRun.onclick = async () => {
+      try {
+        const payload = { type:"run", outName: state.settings.outName, runArgs: state.settings.runArgs };
+        log("Running...", ""); const res = await httpExec("/c/run", payload);
+        if (res.stdout) log(res.stdout, "ok");
+        if (res.stderr) log(res.stderr, "err");
+        log("Exit code: " + (res.code ?? "unknown"), res.code===0?"ok":"err");
+      } catch (e) { log("Run error: " + e.message, "err"); }
+    };
+
+    el.btnClean.onclick = async () => {
+      try {
+        const res = await httpExec("/c/clean", { type:"clean", outName: state.settings.outName });
+        log(res.message || "Cleaned", "ok");
+      } catch (e) { log("Clean error: " + e.message, "err"); }
+    };
+
+    document.getElementById("btnBuildRun").onclick = async () => {
+      await el.btnCompile.onclick(); await el.btnRun.onclick();
+    };
+
+    // AI assistant
+    el.btnAsk.onclick = async () => {
+      const prompt = (el.prompt.value || "").trim();
+      if (!prompt) return;
+
+      // Context
+      let context = "";
+      if (el.ctxMode.value === "active") {
+        const name = el.activeFile.value;
+        if (name) context = `\n\n[File: ${name}]\n` + (state.files[name].content || "");
+      } else if (el.ctxMode.value === "all") {
+        context = Object.entries(state.files).map(([n,v]) => `\n\n[File: ${n}]\n${v.content||""}`).join("");
+      }
+      const userText = prompt + (context ? `\n\n[Context]${context}` : "");
+      state.chat.push({ role: "user", text: userText }); renderChat(); saveAll();
+
+      const aiUrl = (el.aiUrl.value || state.settings.aiUrl || "").trim();
+      const aiKey = (el.aiKey.value || state.settings.aiKey || "").trim();
+      const aiModel = (el.aiModel.value || state.settings.aiModel || "").trim() || "auto";
+      const aiTemp = parseFloat(el.aiTemp.value || state.settings.aiTemp || "0.2");
+      if (!aiUrl) { alert("Set AI endpoint."); return; }
+
+      try {
+        const r = await fetch(aiUrl, {
+          method: "POST",
+          headers: { "Content-Type":"application/json", ...(aiKey?{"Authorization":"Bearer "+aiKey}:{}) },
+          body: JSON.stringify({
+            model: aiModel,
+            temperature: isNaN(aiTemp)?0.2:aiTemp,
+            messages: [
+              { role:"system", content:"You are a C systems engineer. Provide concise, correct C code, compile flags, unit tests (CUnit), and security notes." },
+              { role:"user", content: userText }
+            ]
+          })
+        });
+        const data = await r.json();
+        const text = data?.choices?.[0]?.message?.content || data?.message || JSON.stringify(data);
+        state.chat.push({ role:"assistant", text }); renderChat(); saveAll();
+      } catch (e) {
+        state.chat.push({ role:"assistant", text:"AI request failed: " + e.message }); renderChat(); saveAll();
+      }
+    };
+
+    // Settings bindings
+    el.aiUrl.oninput = () => { state.settings.aiUrl = el.aiUrl.value; saveAll(); };
+    el.aiKey.oninput = () => { state.settings.aiKey = el.aiKey.value; saveAll(); };
+    el.aiModel.oninput = () => { state.settings.aiModel = el.aiModel.value; saveAll(); };
+    el.aiTemp.oninput = () => { state.settings.aiTemp = el.aiTemp.value; saveAll(); };
+    el.ctxMode.onchange = () => { state.settings.ctxMode = el.ctxMode.value; saveAll(); };
+
+    // Cleanup
+    window.addEventListener("beforeunload", () => saveAll());
+  </script>
+
+  <!-- Backend contract (reference) -->
+  <section class="section" style="border-top:1px solid #23283b">
+    <h3>Backend contract for C build</h3>
+    <div class="list">
+      <div class="item">
+        <span class="name">Compile</span>
+        <span class="status">POST /c/compile JSON: {type:"compile", files:[{name,content}], cc, cflags, libs, outName}
+          returns {"stdout":"...", "stderr":"...", "code":0}</span>
+      </div>
+      <div class="item">
+        <span class="name">Run</span>
+        <span class="status">POST /c/run JSON: {type:"run", outName, runArgs}
+          returns {"stdout":"...", "stderr":"...", "code":0}</span>
+      </div>
+      <div class="item">
+        <span class="name">Clean</span>
+        <span class="status">POST /c/clean JSON: {type:"clean", outName}
+          returns {"message":"cleaned"}</span>
+      </div>
+    </div>
+    <p class="muted" style="padding:6px 10px">
+      The agent should write files to a temp workspace, invoke the chosen compiler, and stream stdout/stderr. On Windows, map cl/msbuild; on Linux/macOS, map gcc/clang.
+    </p>
+  </section>
+</body>
+</html>
